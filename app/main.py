@@ -18,6 +18,7 @@ from app.routes import crime_scene, image
 
 
 from app.routes import video as video_routes
+from app.routes import lab as lab_routes
 
 
 app = FastAPI(title="QADIYA AI Service")
@@ -29,6 +30,8 @@ app.include_router(image.router)
 app.include_router(video_routes.router)
 
 app.include_router(ocr_routes.router)
+
+app.include_router(lab_routes.router)
 start_preload()
 ##app.include_router(objects_routes.router)
 
