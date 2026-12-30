@@ -141,14 +141,17 @@ def _shape_similarity(a: np.ndarray, b: np.ndarray) -> float:
     return float(np.clip(np.dot(_edge_descriptor(a), _edge_descriptor(b)), 0.0, 1.0))
 
 
-def _keypoint_similarity(a: np.ndarray, b: np.ndarray) -> tuple[float, int]:
+def _keypoint_similarity(a: np.ndarray, b: np.ndarray):
     orb = cv2.ORB_create(nfeatures=800, fastThreshold=10, edgeThreshold=15)
+
+    def scale_of(img):
+        side = max(img.shape[:2])
+        return 400 / side if side < 400 else 1.0
 
     def gray(img):
         g = cv2.cvtColor(img, cv2.COLOR_BGR2GRAY)
-        side = max(g.shape[:2])
-        if side < 400:
-            f = 400 / side
+        f = scale_of(img)
+        if f != 1.0:
             g = cv2.resize(g, None, fx=f, fy=f, interpolation=cv2.INTER_CUBIC)
         return cv2.createCLAHE(clipLimit=2.0, tileGridSize=(8, 8)).apply(g)
 
@@ -156,20 +159,54 @@ def _keypoint_similarity(a: np.ndarray, b: np.ndarray) -> tuple[float, int]:
     gb = gray(b)
     ka, da = orb.detectAndCompute(ga, None)
     kb, db = orb.detectAndCompute(gb, None)
+    empty = {"a": [], "b": [], "fa": scale_of(a), "fb": scale_of(b)}
     if da is None or db is None or len(ka) < 8 or len(kb) < 8:
-        return 0.0, 0
+        return 0.0, 0, empty
     matcher = cv2.BFMatcher(cv2.NORM_HAMMING)
     pairs = matcher.knnMatch(da, db, k=2)
     good = [p[0] for p in pairs if len(p) == 2 and p[0].distance < 0.75 * p[1].distance]
+    pts = dict(empty)
     if len(good) >= 8:
         src = np.float32([ka[m.queryIdx].pt for m in good]).reshape(-1, 1, 2)
         dst = np.float32([kb[m.trainIdx].pt for m in good]).reshape(-1, 1, 2)
         _, mask = cv2.findHomography(src, dst, cv2.RANSAC, 5.0)
         inliers = int(mask.sum()) if mask is not None else 0
+        if mask is not None:
+            keep = [i for i, ok in enumerate(mask.ravel()) if ok]
+            keep.sort(key=lambda i: good[i].distance)
+            pts["a"] = [ka[good[i].queryIdx].pt for i in keep]
+            pts["b"] = [kb[good[i].trainIdx].pt for i in keep]
     else:
         inliers = 0
     score = min(1.0, inliers / max(12.0, 0.08 * min(len(ka), len(kb))))
-    return float(score), inliers
+    return float(score), inliers, pts
+
+
+LINE_COLORS = [(84, 157, 200), (248, 189, 56), (94, 197, 34), (230, 120, 200), (60, 200, 230)]
+
+
+def _match_lines(a: np.ndarray, b: np.ndarray, pts: dict, limit: int = 40):
+    height = 320
+    gap = 16
+
+    def place(img):
+        f = height / img.shape[0]
+        return cv2.resize(img, (max(1, round(img.shape[1] * f)), height), interpolation=cv2.INTER_AREA), f
+
+    ia, sa = place(a)
+    ib, sb = place(b)
+    canvas = np.full((height, ia.shape[1] + gap + ib.shape[1], 3), (24, 20, 17), np.uint8)
+    canvas[:, : ia.shape[1]] = ia
+    canvas[:, ia.shape[1] + gap :] = ib
+    off = ia.shape[1] + gap
+    for i, (pa, pb) in enumerate(list(zip(pts["a"], pts["b"]))[:limit]):
+        xa, ya = int(pa[0] / pts["fa"] * sa), int(pa[1] / pts["fa"] * sa)
+        xb, yb = int(pb[0] / pts["fb"] * sb) + off, int(pb[1] / pts["fb"] * sb)
+        color = LINE_COLORS[i % len(LINE_COLORS)]
+        cv2.line(canvas, (xa, ya), (xb, yb), color, 1, cv2.LINE_AA)
+        cv2.circle(canvas, (xa, ya), 3, color, -1, cv2.LINE_AA)
+        cv2.circle(canvas, (xb, yb), 3, color, -1, cv2.LINE_AA)
+    return canvas
 
 
 def _brightness(img: np.ndarray) -> float:
@@ -197,7 +234,7 @@ def compare_match(img_a: np.ndarray, img_b: np.ndarray) -> dict:
     emb01 = None if emb is None else float(np.clip((emb - 0.3) / 0.65, 0.0, 1.0))
     color = _color_similarity(a, b)
     shape = _shape_similarity(a, b)
-    keypoints, inliers = _keypoint_similarity(a, b)
+    keypoints, inliers, pts = _keypoint_similarity(a, b)
 
     parts = {"appearance": (emb01, 0.5), "color": (color, 0.2), "shape": (shape, 0.15), "details": (keypoints, 0.15)}
     used = {k: v for k, v in parts.items() if v[0] is not None}
@@ -250,6 +287,8 @@ def compare_match(img_a: np.ndarray, img_b: np.ndarray) -> dict:
         "similarities": similarities,
         "differences": differences,
         "changes": [],
+        "matched_points": inliers,
+        "_overlay": _match_lines(a, b, pts) if pts["a"] else None,
     }
 
 
