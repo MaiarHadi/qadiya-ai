@@ -9,6 +9,7 @@ WORK_SIZE = 256
 
 _model = None
 _model_failed = False
+_model_error = None
 _model_lock = threading.Lock()
 
 COLOR_NAMES = [
@@ -18,7 +19,7 @@ COLOR_NAMES = [
 
 
 def _load_model():
-    global _model, _model_failed
+    global _model, _model_failed, _model_error
     if _model is not None or _model_failed:
         return _model
     with _model_lock:
@@ -30,9 +31,33 @@ def _load_model():
 
             _model = create_model(model_name="PP-ShiTuV2_rec", device="cpu")
         except Exception as e:
-            print(f"[compare] embedding model unavailable, using OpenCV only: {e!r}")
+            print(f"[compare] WARNING: embedding model unavailable, lab matching runs on OpenCV only: {e!r}")
+            _model_error = repr(e)
             _model_failed = True
     return _model
+
+
+def start_preload() -> None:
+    def run():
+        if _load_model() is not None:
+            print("[compare] embedding model ready: PP-ShiTuV2_rec")
+
+    threading.Thread(target=run, name="compare-preload", daemon=True).start()
+
+
+def model_status() -> dict:
+    if _model is not None and not _model_failed:
+        state = "ready"
+    elif _model_failed:
+        state = "unavailable"
+    else:
+        state = "loading"
+    return {
+        "name": "PP-ShiTuV2_rec",
+        "state": state,
+        "matching": "AI + OpenCV" if state == "ready" else "OpenCV only" if state == "unavailable" else "pending",
+        "error": _model_error,
+    }
 
 
 def _find_vector(obj):
@@ -48,7 +73,7 @@ def _find_vector(obj):
 
 
 def _embedding(img: np.ndarray):
-    global _model_failed
+    global _model_failed, _model_error
     model = _load_model()
     if model is None:
         return None
@@ -67,7 +92,8 @@ def _embedding(img: np.ndarray):
         norm = np.linalg.norm(vec)
         return vec / norm if norm > 0 else None
     except Exception as e:
-        print(f"[compare] embedding failed, using OpenCV only: {e!r}")
+        print(f"[compare] WARNING: embedding failed, lab matching now runs on OpenCV only: {e!r}")
+        _model_error = repr(e)
         _model_failed = True
         return None
 

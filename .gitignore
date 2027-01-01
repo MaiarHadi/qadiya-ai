@@ -3,4 +3,5 @@ venv/
 __pycache__/
 *.pyc
 .env
-.vscode/lab_benchmark/results/
+.vscode/
+lab_benchmark/results/

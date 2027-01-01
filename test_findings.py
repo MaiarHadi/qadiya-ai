@@ -1,5 +1,4 @@
-
-
+import os
 from pathlib import Path
 import sys
 
@@ -7,8 +6,7 @@ import cv2
 import numpy as np
 import requests
 
-API = "http://localhost:4000/api"
-LOGIN = {"login": "qd_test_admin", "password": "Qadiya-Test-2026"}
+API = os.getenv("QADIYA_API", "http://localhost:4000/api")
 
 WINDOW_NAME = "Qadiya - Findings Test"
 RESULT_WINDOW = "Qadiya - Saved Crop"
@@ -218,7 +216,10 @@ class SelectionTool:
 
 
 def login() -> str:
-    res = requests.post(f"{API}/auth/login", json=LOGIN, timeout=15)
+    user, password = os.getenv("QADIYA_LOGIN"), os.getenv("QADIYA_PASSWORD")
+    if not user or not password:
+        raise SystemExit("Set QADIYA_LOGIN and QADIYA_PASSWORD before running this tool.")
+    res = requests.post(f"{API}/auth/login", json={"login": user, "password": password}, timeout=15)
     res.raise_for_status()
     return res.json()["token"]
 
